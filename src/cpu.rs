@@ -1,0 +1,283 @@
+use std::fmt::Write;
+
+use crate::bus::*;
+use crate::dram::*;
+
+pub struct Cpu {
+    pub regs: [u64; 32],
+    pub pc: u64,
+    pub bus: Bus,
+}
+
+fn decode_rd(inst: u64) -> usize { 
+    ((inst >> 7) & 0x1f) as usize
+}
+
+fn decode_funct3(inst: u64) -> u64 { 
+    (inst >> 12) & 0x7
+}
+
+fn decode_rs1(inst: u64) -> usize { 
+    ((inst >> 15) & 0x1f) as usize
+}
+
+fn decode_funct7(inst: u64) -> u64 { 
+    (inst >> 25) & 0x7
+}
+
+fn decode_i(inst: u64) -> u64 { // imm[11:0] = inst[31:20]
+    ((inst as i32 as i64) >> 20) as u64
+}
+
+fn decode_u(inst: u64) -> u64 { // imm[19:0] = inst[31:12], imm << 12
+    (inst & 0xfffff000) as i32 as i64 as u64
+}
+
+impl Cpu {
+    pub fn new(binary: Vec<u8>) -> Self {
+        let mut regs = [0; 32];
+        regs[2] = DRAM_SIZE;
+
+        Self {
+            regs,
+            pc: 0,
+            bus: Bus::new(binary),
+        }
+    }
+
+    pub fn dump_registers(&self) {
+        let mut output = String::from("");
+        let abi = [
+            "zero", " ra ", " sp ", " gp ", " tp ", " t0 ", " t1 ", " t2 ", 
+            " s0 ", " s1 ", " a0 ", " a1 ", " a2 ", " a3 ", " a4 ", " a5 ",
+            " a6 ", " a7 ", " s2 ", " s3 ", " s4 ", " s5 ", " s6 ", " s7 ",
+            " s8 ", " s9 ", " s10", " s11", " t3 ", " t4 ", " t5 ", " t6 ",
+        ];
+        writeln!(
+            output,
+            "_________________________________________________________________________________________________________________________")
+        .unwrap();
+        for i in (0..32).step_by(4) {
+            writeln!(
+                output,
+                "x{:02}({})={:>#18x} | x{:02}({})={:>#18x} | x{:02}({})={:>#18x} | x{:02}({})={:>#18x}",
+                i, abi[i], self.regs[i],
+                i + 1, abi[i + 1], self.regs[i + 1],
+                i + 2, abi[i + 2], self.regs[i + 2],
+                i + 3, abi[i + 3], self.regs[i + 3],
+            ).unwrap();
+        }
+        writeln!(
+            output,
+            "_________________________________________________________________________________________________________________________")
+        .unwrap();
+        println!("{}", output);
+    }
+
+    pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, ()> {
+        self.bus.load(addr, size)
+    }
+
+    pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), ()> {
+        self.bus.store(addr, size, value)
+    }
+
+    pub fn fetch(&self) -> Result<u64, ()> {
+        match self.bus.load(self.pc, 32) {
+            Ok(inst) => Ok(inst),
+            Err(_e) => Err(()),
+        }
+    }
+
+    pub fn execute(&mut self, inst: u64) -> Result<(), ()> {
+        let opcode = inst & 0x7f;
+        let rd = ((inst >> 7) & 0x1f) as usize;
+        let funct3 = (inst >> 12) & 0x7;
+        let rs1 = ((inst >> 15) & 0x1f) as usize;
+        let rs2 = ((inst >> 20) & 0x1f) as usize;
+        let funct7 = (inst >> 25) & 0x7;
+
+        self.regs[0] = 0;
+
+        // I 型：inst[31:20]，符号扩展
+        // S 型：inst[31:25] | inst[11:7]，符号扩展
+        // B 型：inst[31] | inst[7] | inst[30:25] | inst[11:8] | 0
+        // U 型：inst[31:12] << 12
+        // J 型：inst[31] | inst[19:12] | inst[20] | inst[30:21] | 0
+
+        // 31        25 24    20 19    15 14  12 11     7 6      0
+        // +-----------+--------+--------+------+--------+--------+
+        // |  funct7   |  rs2   |  rs1   |funct3|   rd   | opcode |  R-type (寄存器-寄存器运算)
+        // +-----------+--------+--------+------+--------+--------+
+        // |      imm[11:0]     |  rs1   |funct3|   rd   | opcode |  I-type (短立即数 / Load / JALR)
+        // +-----------+--------+--------+------+--------+--------+
+        // | imm[11:5] |  rs2   |  rs1   |funct3|imm[4:0]| opcode |  S-type (Store 存储)
+        // +-----------+--------+--------+------+--------+--------+
+        // |imm[12|10:5]| rs2   |  rs1   |funct3|imm[4:1|11]|opcode|  B-type (条件分支，13位有符号偏移)
+        // +--------------------+--------+------+--------+--------+
+        // |         imm[31:12]                 |   rd   | opcode |  U-type (LUI / AUIPC 长立即数)
+        // +------------------------------------+--------+--------+
+        // |      imm[20|10:1|11|19:12]         |   rd   | opcode |  J-type (JAL 无条件跳转，21位偏移)
+        // +------------------------------------+--------+--------+
+        match opcode {
+            0x03 => self.execute_load(inst),
+            0x13 => self.execute_op_imm(inst),
+            0x17 => { // AUIPC: U 型
+                // auipc
+                let imm = (inst & 0xfffff000) as i32 as i64 as u64;
+                self.regs[rd] = self.pc.wrapping_add(imm).wrapping_sub(4);
+            }
+            0x33 => {
+                // add
+                self.regs[rd] = self.regs[rs1].wrapping_add(self.regs[rs2]);
+            }
+            0x37 => { // LUI: U 型
+                // lui
+                self.regs[rd] = (inst & 0xfffff000) as i32 as i64 as u64;
+            }
+            _ => {
+                dbg!(format!("not implemented yet: opcode {:#x}", opcode));
+                Err(())
+            }
+        }
+    }
+
+    // Load：I 型
+    fn execute_load(&mut self, inst: u64) -> Result<(), ()> { 
+        let opcode = inst & 0x7f;
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+
+        let imm = decode_i(inst);
+        let addr = self.regs[rs1].wrapping_add(imm);
+
+        match funct3 {
+            0x0 => {
+                // lb
+                let val = self.load(addr, 8)?;
+                self.regs[rd] = val as i8 as i64 as u64;
+            }
+            0x1 => {
+                // lh
+                let val = self.load(addr, 16)?;
+                self.regs[rd] = val as i16 as i64 as u64;
+            }
+            0x2 => {
+                // lw
+                let val = self.load(addr, 32)?;
+                self.regs[rd] = val as i32 as i64 as u64;
+            }
+            0x3 => {
+                // ld
+                let val = self.load(addr, 64)?;
+                self.regs[rd] = val;
+            }
+            0x4 => {
+                // lbu
+                let val = self.load(addr, 8)?;
+                self.regs[rd] = val;
+            }
+            0x5 => {
+                // lhu
+                let val = self.load(addr, 16)?;
+                self.regs[rd] = val;
+            }
+            0x6 => {
+                // lwu
+                let val = self.load(addr, 32)?;
+                self.regs[rd] = val;
+            }
+            _ => {
+                println!(
+                    "not implemented yet: opcode {:#x} funct3 {:#x}",
+                    opcode, funct3
+                );
+                return Err(());
+            }
+        }
+
+        Ok(())
+    }
+
+    // 短立即数: I 型
+    fn execute_op_imm(&mut self, inst: u64) -> Result<(), ()> { 
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let funct7 = decode_funct7(inst);
+
+        let imm = decode_i(inst);
+        let shamt = (imm & 0x3f) as u32;
+        let v_rs1 = self.regs[rs1];
+
+        match funct3 {
+            0x0 => {
+                // addi
+                self.regs[rd] = v_rs1.wrapping_add(imm);
+            }
+            0x1 => {
+                // slli
+                self.regs[rd] = v_rs1 << shamt;
+            }
+            0x2 => {
+                // slti
+                self.regs[rd] = if (v_rs1 as i64) < (imm as i64) { 1 } else { 0 };
+            }
+            0x3 => {
+                // sltiu
+                self.regs[rd] = if v_rs1 < imm { 1 } else { 0 };
+            }
+            0x4 => {
+                // xori
+                self.regs[rd] = v_rs1 ^ imm;
+            }
+            0x5 => {
+                match funct7 >> 1 {
+                    // srli
+                    0x00 => {
+                        self.regs[rd] = v_rs1.wrapping_shr(shamt);
+                    }
+                    0x10 => {
+                        self.regs[rd] = (v_rs1 as i64).wrapping_shr(shamt) as u64;
+                    }
+                    _ => {}
+                }
+            }
+            0x6 => {
+                // ori
+                self.regs[rd] = v_rs1 | imm;
+            }
+            0x7 => {
+                // andi
+                self.regs[rd] = v_rs1 & imm;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    // AUIPC, LUI: U 型
+    fn execute_lui_auipc(&mut self, inst: u64) -> Result<(), ()> { 
+        let opcode = inst & 0x7f;
+        let rd = ((inst >> 7) & 0x1f) as usize;
+
+        let imm = decode_u(inst);
+
+        match opcode {
+            0x17 => { 
+                // auipc
+                self.regs[rd] = self.pc.wrapping_add(imm).wrapping_sub(4);
+            }
+            0x37 => { 
+                // lui
+                self.regs[rd] = imm;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+}
+
