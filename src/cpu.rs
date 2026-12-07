@@ -21,6 +21,10 @@ fn decode_rs1(inst: u64) -> usize {
     ((inst >> 15) & 0x1f) as usize
 }
 
+fn decode_rs2(inst: u64) -> usize { 
+    ((inst >> 20) & 0x1f) as usize
+}
+
 fn decode_funct7(inst: u64) -> u64 { 
     (inst >> 25) & 0x7
 }
@@ -122,19 +126,8 @@ impl Cpu {
         match opcode {
             0x03 => self.execute_load(inst),
             0x13 => self.execute_op_imm(inst),
-            0x17 => { // AUIPC: U 型
-                // auipc
-                let imm = (inst & 0xfffff000) as i32 as i64 as u64;
-                self.regs[rd] = self.pc.wrapping_add(imm).wrapping_sub(4);
-            }
-            0x33 => {
-                // add
-                self.regs[rd] = self.regs[rs1].wrapping_add(self.regs[rs2]);
-            }
-            0x37 => { // LUI: U 型
-                // lui
-                self.regs[rd] = (inst & 0xfffff000) as i32 as i64 as u64;
-            }
+            0x17 | 0x37 => self.execute_lui_auipc(inst),
+            0x33 => self.execute_op(inst),
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
                 Err(())
@@ -261,7 +254,7 @@ impl Cpu {
     // AUIPC, LUI: U 型
     fn execute_lui_auipc(&mut self, inst: u64) -> Result<(), ()> { 
         let opcode = inst & 0x7f;
-        let rd = ((inst >> 7) & 0x1f) as usize;
+        let rd = decode_rd(inst);
 
         let imm = decode_u(inst);
 
@@ -275,6 +268,72 @@ impl Cpu {
                 self.regs[rd] = imm;
             }
             _ => {}
+        }
+
+        Ok(())
+    }
+
+    // 寄存器-寄存器运算： R型
+    fn execute_op(&mut self, inst: u64) -> Result<(), ()> { 
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+        let funct7 = decode_funct7(inst);
+
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+        let shamt = (v_rs2 & 0x3f) as u32;
+
+        match (funct3, funct7) {
+            (0x0, 0x00) => {
+                // add
+                self.regs[rd] = v_rs1.wrapping_add(v_rs2);
+            }
+            (0x0, 0x01) => {
+                // mul
+                self.regs[rd] = v_rs1.wrapping_mul(v_rs2);
+            }
+            (0x0, 0x20) => {
+                // sub
+                self.regs[rd] = v_rs1.wrapping_sub(v_rs2);
+            }
+            (0x1, 0x00) => {
+                // sll
+                self.regs[rd] = v_rs1.wrapping_shl(shamt);
+            }
+            (0x2, 0x00) => {
+                // slt
+                self.regs[rd] = if (v_rs1 as i64) < (v_rs2 as i64) { 1 } else { 0 };
+            }
+            (0x3, 0x00) => {
+                // sltu
+                self.regs[rd] = if v_rs1 < v_rs2 { 1 } else { 0 };
+            }
+            (0x4, 0x00) => {
+                // xor
+                self.regs[rd] = v_rs1 ^ v_rs2;
+            }
+            (0x5, 0x00) => {
+                // srl
+                self.regs[rd] = v_rs1.wrapping_shr(shamt);
+            }
+            (0x5, 0x20) => {
+                // sra
+                self.regs[rd] = (v_rs1 as i64).wrapping_shr(shamt) as u64;
+            }
+            (0x6, 0x00) => {
+                // or
+                self.regs[rd] = v_rs1 | v_rs2;
+            }
+            (0x7, 0x00) => {
+                // and
+                self.regs[rd] = v_rs1 & v_rs2;
+            }
+            _ => {
+                println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
+                return Err(());
+            }
         }
 
         Ok(())
