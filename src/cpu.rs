@@ -127,6 +127,7 @@ impl Cpu {
             0x03 => self.execute_load(inst),
             0x13 => self.execute_op_imm(inst),
             0x17 | 0x37 => self.execute_lui_auipc(inst),
+            0x23 => self.execute_store(inst),
             0x33 => self.execute_op(inst),
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
@@ -334,6 +335,40 @@ impl Cpu {
                 println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
                 return Err(());
             }
+        }
+
+        Ok(())
+    }
+
+    fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+
+        let imm = (((inst & 0xfe000000) as i32 as i64 >> 20) as u64) 
+            | ((inst >> 7) & 0x1f);
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+        let addr = v_rs1.wrapping_add(imm);
+
+        match funct3 {
+            0x0 => {
+                // sb
+                self.store(addr, 8, v_rs2)?;
+            }
+            0x1 => {
+                // sh
+                self.store(addr, 16, v_rs2)?;
+            }
+            0x2 => {
+                // sw
+                self.store(addr, 32, v_rs2)?;
+            }
+            0x3 => {
+                // sd
+                self.store(addr, 64, v_rs2)?;
+            }
+            _ => {}
         }
 
         Ok(())
