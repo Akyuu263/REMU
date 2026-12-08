@@ -59,7 +59,7 @@ impl Cpu {
         ];
         writeln!(
             output,
-            "_________________________________________________________________________________________________________________________")
+            "-------------------------------------------------------------------------------------------------------------------------")
         .unwrap();
         for i in (0..32).step_by(4) {
             writeln!(
@@ -73,7 +73,7 @@ impl Cpu {
         }
         writeln!(
             output,
-            "_________________________________________________________________________________________________________________________")
+            "-------------------------------------------------------------------------------------------------------------------------")
         .unwrap();
         println!("{}", output);
     }
@@ -95,12 +95,6 @@ impl Cpu {
 
     pub fn execute(&mut self, inst: u64) -> Result<(), ()> {
         let opcode = inst & 0x7f;
-        let rd = ((inst >> 7) & 0x1f) as usize;
-        let funct3 = (inst >> 12) & 0x7;
-        let rs1 = ((inst >> 15) & 0x1f) as usize;
-        let rs2 = ((inst >> 20) & 0x1f) as usize;
-        let funct7 = (inst >> 25) & 0x7;
-
         self.regs[0] = 0;
 
         // I 型：inst[31:20]，符号扩展
@@ -129,6 +123,7 @@ impl Cpu {
             0x17 | 0x37 => self.execute_lui_auipc(inst),
             0x23 => self.execute_store(inst),
             0x33 => self.execute_op(inst),
+            0x63 => self.execute_branch(inst),
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
                 Err(())
@@ -340,6 +335,7 @@ impl Cpu {
         Ok(())
     }
 
+    // Store: S型
     fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -369,6 +365,43 @@ impl Cpu {
                 self.store(addr, 64, v_rs2)?;
             }
             _ => {}
+        }
+
+        Ok(())
+    }
+
+    // 条件分支: B型
+    fn execute_branch(&mut self, inst: u64) -> Result<(), ()> {
+        let opcode = inst & 0x3f;
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+
+        let imm = (((inst & 0x80000000) as i32 as i64 >> 19) as u64)
+            | ((inst & 0x80) << 4)
+            | ((inst >> 20) & 0x7e0)
+            | ((inst >> 7) & 0x1e);
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+
+        let taken = match funct3 {
+            0x0 => v_rs1 == v_rs2, // beq
+            0x1 => v_rs1 != v_rs2, // bne
+            0x4 => (v_rs1 as i64) < (v_rs2 as i64), // blt
+            0x5 => (v_rs1 as i64) >= (v_rs2 as i64), // bge
+            0x6 => v_rs1 < v_rs2, // bltu
+            0x7 => v_rs1 >= v_rs2, // bgeu
+            _ => {
+                println!(
+                    "not implemented yet: opcode {:#x} funct3 {:#x}",
+                    opcode, funct3
+                );
+                return Err(());
+            }
+        };
+        
+        if taken {
+            self.pc = self.pc.wrapping_add(imm).wrapping_sub(4);
         }
 
         Ok(())
