@@ -33,17 +33,20 @@ impl Bus {
         }
     }
 
-    pub fn load(&self, addr: u64, size:u64) -> Result<u64, ()> {
-        if DRAM_BASE <= addr {
-            return self.dram.load(addr, size);
+    fn dram_offset(addr: u64, size: u64) -> Result<u64, ()> {
+        let offset = addr.checked_sub(DRAM_BASE).ok_or(())?;
+        let end = offset.checked_add(size / 8).ok_or(())?;
+        if end > DRAM_SIZE {
+            return Err(());
         }
-        Err(())
+        Ok(offset)
+    }
+
+    pub fn load(&self, addr: u64, size: u64) -> Result<u64, ()> {
+        self.dram.load(Self::dram_offset(addr, size)?, size)
     }
 
     pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), ()> {
-        if DRAM_BASE <= addr {
-            return self.dram.store(addr, size, value);
-        }
-        Err(())
+        self.dram.store(Self::dram_offset(addr, size)?, size, value)
     }
 }

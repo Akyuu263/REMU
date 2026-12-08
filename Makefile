@@ -1,7 +1,14 @@
-add-addi.bin: add-addi.s Makefile
-	riscv64-unknown-elf-gcc -march=rv64i -mabi=lp64 -Wl,-Ttext=0x0,-e,0x0 -nostdlib -o add-addi add-addi.s
-	riscv64-unknown-elf-objcopy -O binary add-addi add-addi.bin
+ARCH_FLAGS = -march=rv64i -mabi=lp64
+
+fib.bin: fib
+	riscv64-unknown-elf-objcopy -O binary fib fib.bin
+
+fib: fib.s Makefile
+	riscv64-unknown-elf-gcc $(ARCH_FLAGS) -Wl,-Ttext=0x80000000,-e,main -nostdlib -o fib fib.s
+
+fib.s: fib.c Makefile
+	riscv64-unknown-elf-gcc $(ARCH_FLAGS) -S fib.c -o fib.s
 
 clean:
-	rm -f add-addi
-	rm -f add-addi.bin
+	rm -f fib
+	rm -f fib.bin

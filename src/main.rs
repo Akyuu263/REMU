@@ -20,12 +20,7 @@ fn main() -> io::Result<()>{
     file.read_to_end(&mut code)?;
 
     let mut cpu = Cpu::new(code);
-    loop {
-        let inst = match cpu.fetch() {
-            Ok(inst) => inst,
-            Err(_) => break,
-        };
-
+    while let Ok(inst) = cpu.fetch() {
         cpu.pc += 4;
 
         match cpu.execute(inst) {

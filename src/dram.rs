@@ -34,18 +34,18 @@ impl Dram {
     }
 
     fn load8(&self, addr: u64) -> u64 {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         u8::from_le_bytes([self.dram[index]]) as u64
     }
 
     fn load16(&self, addr: u64) -> u64 {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         u16::from_le_bytes([self.dram[index], 
                             self.dram[index + 1]]) as u64
     }
 
     fn load32(&self, addr: u64) -> u64 {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         u32::from_le_bytes([self.dram[index], 
                             self.dram[index + 1],
                             self.dram[index + 2],
@@ -53,7 +53,7 @@ impl Dram {
     }
 
     fn load64(&self, addr: u64) -> u64 {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         u64::from_le_bytes([self.dram[index], 
                             self.dram[index + 1],
                             self.dram[index + 2],
@@ -65,28 +65,28 @@ impl Dram {
     }
 
     fn store8(&mut self, addr: u64, value: u64) {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         self.dram[index..index + 1]
             .copy_from_slice(&(value as u8)
             .to_le_bytes());
     }
 
     fn store16(&mut self, addr: u64, value: u64) {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         self.dram[index..index + 2]
             .copy_from_slice(&(value as u16)
             .to_le_bytes());
     }
 
     fn store32(&mut self, addr: u64, value: u64) {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         self.dram[index..index + 4]
             .copy_from_slice(&(value as u32)
             .to_le_bytes());
     }
 
     fn store64(&mut self, addr: u64, value: u64) {
-        let index = (addr - DRAM_SIZE) as usize;
+        let index = addr as usize;
         self.dram[index..index + 8]
             .copy_from_slice(&value
             .to_le_bytes());

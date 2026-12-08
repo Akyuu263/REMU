@@ -40,11 +40,11 @@ fn decode_u(inst: u64) -> u64 { // imm[19:0] = inst[31:12], imm << 12
 impl Cpu {
     pub fn new(binary: Vec<u8>) -> Self {
         let mut regs = [0; 32];
-        regs[2] = DRAM_SIZE;
+        regs[2] = DRAM_BASE + DRAM_SIZE;
 
         Self {
             regs,
-            pc: 0,
+            pc: DRAM_BASE,
             bus: Bus::new(binary),
         }
     }
@@ -95,7 +95,6 @@ impl Cpu {
 
     pub fn execute(&mut self, inst: u64) -> Result<(), ()> {
         let opcode = inst & 0x7f;
-        self.regs[0] = 0;
 
         // I 型：inst[31:20]，符号扩展
         // S 型：inst[31:25] | inst[11:7]，符号扩展
@@ -117,12 +116,14 @@ impl Cpu {
         // +------------------------------------+--------+--------+
         // |      imm[20|10:1|11|19:12]         |   rd   | opcode |  J-type (JAL 无条件跳转，21位偏移)
         // +------------------------------------+--------+--------+
-        match opcode {
+        let result = match opcode {
             0x03 => self.execute_load(inst),
             0x13 => self.execute_op_imm(inst),
+            0x1b => self.execute_op_imm_32(inst),
             0x17 | 0x37 => self.execute_lui_auipc(inst),
             0x23 => self.execute_store(inst),
             0x33 => self.execute_op(inst),
+            0x3b => self.execute_op_32(inst),
             0x63 => self.execute_branch(inst),
             0x67 => self.execute_jalr(inst),
             0x6f => self.execute_jal(inst),
@@ -130,7 +131,9 @@ impl Cpu {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
                 Err(())
             }
-        }
+        };
+        self.regs[0] = 0;
+        result
     }
 
     // Load：I 型
@@ -229,6 +232,7 @@ impl Cpu {
                     0x00 => {
                         self.regs[rd] = v_rs1.wrapping_shr(shamt);
                     }
+                    // srai
                     0x10 => {
                         self.regs[rd] = (v_rs1 as i64).wrapping_shr(shamt) as u64;
                     }
@@ -244,6 +248,58 @@ impl Cpu {
                 self.regs[rd] = v_rs1 & imm;
             }
             _ => {}
+        }
+
+        Ok(())
+    }
+
+    // 32w
+    fn execute_op_imm_32(&mut self, inst: u64) -> Result<(), ()> { 
+        let opcode = inst & 0x7f;
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let funct7 = decode_funct7(inst);
+
+        let imm = decode_i(inst);
+        let shamt = (imm & 0x3f) as u32;
+        let v_rs1 = self.regs[rs1];
+
+        match funct3 {
+            0x0 => {
+                // addiw
+                self.regs[rd] = v_rs1.wrapping_add(imm) as i32 as i64 as u64;
+            }
+            0x1 => {
+                // slliw
+                self.regs[rd] = v_rs1.wrapping_shl(shamt) as i32 as i64 as u64;
+            }
+            0x5 => {
+                match funct7{
+                    // srliw
+                    0x00 => {
+                        self.regs[rd] = (v_rs1 as u32).wrapping_shr(shamt) as i32 as i64 as u64;
+                    }
+                    // sraiw
+                    0x20 => {
+                        self.regs[rd] = (v_rs1 as i32).wrapping_shr(shamt) as i64 as u64;
+                    }
+                    _ => {
+                        println!(
+                            "not implemented yet: opcode {:#x} funct7 {:#x}",
+                            opcode, funct7
+                        );
+                        return Err(());
+                    }
+                }
+            }
+            _ => {
+                println!(
+                    "not implemented yet: opcode {:#x} funct7 {:#x}",
+                    opcode, funct3
+                );
+                return Err(());
+            }
         }
 
         Ok(())
@@ -327,6 +383,48 @@ impl Cpu {
             (0x7, 0x00) => {
                 // and
                 self.regs[rd] = v_rs1 & v_rs2;
+            }
+            _ => {
+                println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
+                return Err(());
+            }
+        }
+
+        Ok(())
+    }
+
+    // 32w
+    fn execute_op_32(&mut self, inst: u64) -> Result<(), ()> {
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+        let funct7 = decode_funct7(inst);
+
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+        let shamt = (v_rs2 & 0x3f) as u32;
+
+        match (funct3, funct7) {
+            (0x0, 0x00) => {
+                // addw
+                self.regs[rd] = v_rs1.wrapping_add(v_rs2) as i32 as i64 as u64;
+            }
+            (0x0, 0x20) => {
+                // subw
+                self.regs[rd] = v_rs1.wrapping_sub(v_rs2) as i32 as i64 as u64;
+            }
+            (0x1, 0x00) => {
+                // sllw
+                self.regs[rd] = v_rs1.wrapping_shl(shamt) as i32 as i64 as u64;
+            }
+            (0x5, 0x00) => {
+                // srlw
+                self.regs[rd] = v_rs1.wrapping_shr(shamt) as i32 as i64 as u64;
+            }
+            (0x5, 0x20) => {
+                // sraw
+                self.regs[rd] = (v_rs1 as i32).wrapping_shr(shamt) as u64;
             }
             _ => {
                 println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
