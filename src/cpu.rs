@@ -3,9 +3,54 @@ use std::fmt::Write;
 use crate::bus::*;
 use crate::dram::*;
 
+// Machine-level CSRs.
+pub const MHARTID: usize = 0xf14;
+
+pub const MSTATUS: usize = 0x300;
+
+pub const MEDELEG: usize = 0x302;
+
+pub const MIDELEG: usize = 0x303;
+
+pub const MIE: usize = 0x304;
+
+pub const MTVEC: usize = 0x305;
+
+pub const MCOUNTEREN: usize = 0x306;
+
+pub const MSCRATCH: usize = 0x340;
+
+pub const MEPC: usize = 0x341;
+
+pub const MCAUSE: usize = 0x342;
+
+pub const MTVAL: usize = 0x343;
+
+pub const MIP: usize = 0x344;
+
+// Supervisor-level CSRs.
+pub const SSTATUS: usize = 0x100;
+
+pub const SIE: usize = 0x104;
+
+pub const STVEC: usize = 0x105;
+
+pub const SSCRATCH: usize = 0x140;
+
+pub const SEPC: usize = 0x141;
+
+pub const SCAUSE: usize = 0x142;
+
+pub const STVAL: usize = 0x143;
+
+pub const SIP: usize = 0x144;
+
+pub const SATP: usize = 0x180;
+
 pub struct Cpu {
     pub regs: [u64; 32],
     pub pc: u64,
+    pub csrs: [u64; 4096],
     pub bus: Bus,
 }
 
@@ -45,6 +90,7 @@ impl Cpu {
         Self {
             regs,
             pc: DRAM_BASE,
+            csrs: [0; 4096],
             bus: Bus::new(binary),
         }
     }
