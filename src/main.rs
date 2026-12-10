@@ -29,6 +29,7 @@ fn main() -> io::Result<()>{
         };
     }
     cpu.dump_registers();
+    cpu.dump_csrs();
 
     Ok(())
 }

@@ -124,6 +124,42 @@ impl Cpu {
         println!("{}", output);
     }
 
+    pub fn dump_csrs(&self) {
+        let mut output = String::from("");
+        writeln!(
+            output,
+            "-----------------------------------------------------------------------------------------------------")
+        .unwrap();
+        writeln!(
+            output,
+            "mstatus={:>#18x} mtvec={:>#18x} mepc={:>#18x} mcause={:>#18x}",
+            self.load_csr(MSTATUS),
+            self.load_csr(MTVEC),
+            self.load_csr(MEPC),
+            self.load_csr(MCAUSE),
+        ).unwrap();
+        writeln!(
+            output,
+            "sstatus={:>#18x} stvec={:>#18x} sepc={:>#18x} scause={:>#18x}",
+            self.load_csr(SSTATUS),
+            self.load_csr(STVEC),
+            self.load_csr(SEPC),
+            self.load_csr(SCAUSE),
+        ).unwrap();
+        writeln!(
+            output,
+            "-----------------------------------------------------------------------------------------------------")
+        .unwrap();
+        println!("{}", output);
+    }
+
+    pub fn load_csr(&self, addr: usize) -> u64 {
+        match addr {
+            SIE => self.csrs[MIE] & self.csrs[MIDELEG],
+            _ => self.csrs[addr],
+        }
+    }
+
     pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, ()> {
         self.bus.load(addr, size)
     }
