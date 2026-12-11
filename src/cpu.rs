@@ -636,7 +636,6 @@ impl Cpu {
     }
 
     fn execute_system(&mut self, inst: u64) -> Result<(), ()> {
-
     }
 }
 
