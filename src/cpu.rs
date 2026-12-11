@@ -160,6 +160,16 @@ impl Cpu {
         }
     }
 
+    pub fn store_csr(&mut self, addr: usize, value: u64) {
+        match addr {
+            SIE => {
+                self.csrs[MIE] =
+                    (self.csrs[MIE] & !self.csrs[MIDELEG]) | (value & self.csrs[MIDELEG]);
+            }
+            _ => self.csrs[addr] = value,
+        }
+    }
+
     pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, ()> {
         self.bus.load(addr, size)
     }
@@ -178,26 +188,32 @@ impl Cpu {
     pub fn execute(&mut self, inst: u64) -> Result<(), ()> {
         let opcode = inst & 0x7f;
 
-        // I 型：inst[31:20]，符号扩展
-        // S 型：inst[31:25] | inst[11:7]，符号扩展
-        // B 型：inst[31] | inst[7] | inst[30:25] | inst[11:8] | 0
-        // U 型：inst[31:12] << 12
-        // J 型：inst[31] | inst[19:12] | inst[20] | inst[30:21] | 0
+        // I-type：inst[31:20]，sign extend
+        // S-type：inst[31:25] | inst[11:7]，sign extend
+        // B-type：inst[31] | inst[7] | inst[30:25] | inst[11:8] | 0
+        // U-type：inst[31:12] << 12
+        // J-type：inst[31] | inst[19:12] | inst[20] | inst[30:21] | 0
 
         // 31        25 24    20 19    15 14  12 11     7 6      0
         // +-----------+--------+--------+------+--------+--------+
-        // |  funct7   |  rs2   |  rs1   |funct3|   rd   | opcode |  R-type (寄存器-寄存器运算)
+        // |  funct7   |  rs2   |  rs1   |funct3|   rd   | opcode |  R-type (Register-to-Register)
         // +-----------+--------+--------+------+--------+--------+
-        // |      imm[11:0]     |  rs1   |funct3|   rd   | opcode |  I-type (短立即数 / Load / JALR)
+        // |      imm[11:0]     |  rs1   |funct3|   rd   | opcode |  I-type (Immediate / Load / JALR)
         // +-----------+--------+--------+------+--------+--------+
-        // | imm[11:5] |  rs2   |  rs1   |funct3|imm[4:0]| opcode |  S-type (Store 存储)
+        // | imm[11:5] |  rs2   |  rs1   |funct3|imm[4:0]| opcode |  S-type (Store)
         // +-----------+--------+--------+------+--------+--------+
-        // |imm[12|10:5]| rs2   |  rs1   |funct3|imm[4:1|11]|opcode|  B-type (条件分支，13位有符号偏移)
+        // |imm[12|10:5]| rs2   |  rs1   |funct3|imm[4:1|11]|opcode|  B-type (Conditional branches)
         // +--------------------+--------+------+--------+--------+
-        // |         imm[31:12]                 |   rd   | opcode |  U-type (LUI / AUIPC 长立即数)
+        // |         imm[31:12]                 |   rd   | opcode |  U-type (LUI / AUIPC)
         // +------------------------------------+--------+--------+
-        // |      imm[20|10:1|11|19:12]         |   rd   | opcode |  J-type (JAL 无条件跳转，21位偏移)
+        // |      imm[20|10:1|11|19:12]         |   rd   | opcode |  J-type (JAL)
         // +------------------------------------+--------+--------+
+
+        // 11  10  9   8  7                      0
+        // +---+---+---+---+----------------------+
+        // |  R/W  | Priv  |      CSR Index       |
+        // +---+---+---+---+----------------------+
+
         let result = match opcode {
             0x03 => self.execute_load(inst),
             0x13 => self.execute_op_imm(inst),
@@ -218,7 +234,7 @@ impl Cpu {
         result
     }
 
-    // Load：I 型
+    // Load：I-type
     fn execute_load(&mut self, inst: u64) -> Result<(), ()> { 
         let opcode = inst & 0x7f;
         let rd = decode_rd(inst);
@@ -276,7 +292,7 @@ impl Cpu {
         Ok(())
     }
 
-    // 短立即数: I 型
+    // Immediate(short): I-type
     fn execute_op_imm(&mut self, inst: u64) -> Result<(), ()> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
@@ -387,7 +403,7 @@ impl Cpu {
         Ok(())
     }
 
-    // AUIPC, LUI: U 型
+    // AUIPC, LUI: U-type
     fn execute_lui_auipc(&mut self, inst: u64) -> Result<(), ()> { 
         let opcode = inst & 0x7f;
         let rd = decode_rd(inst);
@@ -409,7 +425,7 @@ impl Cpu {
         Ok(())
     }
 
-    // 寄存器-寄存器运算： R型
+    // Register-to-Registor： R-type
     fn execute_op(&mut self, inst: u64) -> Result<(), ()> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
@@ -517,7 +533,7 @@ impl Cpu {
         Ok(())
     }
 
-    // Store: S型
+    // Store: S-type
     fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -552,7 +568,7 @@ impl Cpu {
         Ok(())
     }
 
-    // 条件分支: B型
+    // Conditional branches: B-type
     fn execute_branch(&mut self, inst: u64) -> Result<(), ()> {
         let opcode = inst & 0x3f;
         let funct3 = decode_funct3(inst);
@@ -589,7 +605,7 @@ impl Cpu {
         Ok(())
     }
 
-    // JAL: J型
+    // JAL: J-type
     fn execute_jal(&mut self, inst: u64) -> Result<(), ()> {
         let rd = decode_rd(inst);
 
@@ -604,7 +620,7 @@ impl Cpu {
         Ok(())
     }
 
-    // JALR: I型
+    // JALR: I-type
     fn execute_jalr(&mut self, inst: u64) -> Result<(), ()> {
         let rd = decode_rd(inst);
         let rs1 = decode_rs1(inst);
@@ -617,6 +633,10 @@ impl Cpu {
         self.regs[rd] = t_pc;
 
         Ok(())
+    }
+
+    fn execute_system(&mut self, inst: u64) -> Result<(), ()> {
+
     }
 }
 
