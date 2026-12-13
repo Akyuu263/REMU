@@ -73,7 +73,7 @@ fn decode_rs2(inst: u64) -> usize {
 }
 
 fn decode_funct7(inst: u64) -> u64 { 
-    (inst >> 25) & 0x7
+    (inst >> 25) & 0x7f
 }
 
 fn decode_i(inst: u64) -> u64 { // imm[11:0] = inst[31:20]
@@ -130,11 +130,11 @@ impl Cpu {
         let mut output = String::from("");
         writeln!(
             output,
-            "-----------------------------------------------------------------------------------------------------")
+            "-----------------------------------------------------------------------------------------------------------")
         .unwrap();
         writeln!(
             output,
-            "mstatus={:>#18x} mtvec={:>#18x} mepc={:>#18x} mcause={:>#18x}",
+            "mstatus={:>#18x} | mtvec={:>#18x} | mepc={:>#18x} | mcause={:>#18x}",
             self.load_csr(MSTATUS),
             self.load_csr(MTVEC),
             self.load_csr(MEPC),
@@ -142,7 +142,7 @@ impl Cpu {
         ).unwrap();
         writeln!(
             output,
-            "sstatus={:>#18x} stvec={:>#18x} sepc={:>#18x} scause={:>#18x}",
+            "sstatus={:>#18x} | stvec={:>#18x} | sepc={:>#18x} | scause={:>#18x}",
             self.load_csr(SSTATUS),
             self.load_csr(STVEC),
             self.load_csr(SEPC),
@@ -150,7 +150,7 @@ impl Cpu {
         ).unwrap();
         writeln!(
             output,
-            "-----------------------------------------------------------------------------------------------------")
+            "-----------------------------------------------------------------------------------------------------------")
         .unwrap();
         println!("{}", output);
     }
@@ -228,6 +228,7 @@ impl Cpu {
             0x63 => self.execute_branch(inst),
             0x67 => self.execute_jalr(inst),
             0x6f => self.execute_jal(inst),
+            0x73 => self.execute_system(inst),
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
                 Err(())
@@ -259,7 +260,7 @@ impl Cpu {
                 self.regs[rd] = val as i16 as i64 as u64;
             }
             0x2 => {
-                // lw
+                // lwc
                 let val = self.load(addr, 32)?;
                 self.regs[rd] = val as i32 as i64 as u64;
             }
@@ -504,7 +505,7 @@ impl Cpu {
 
         let v_rs1 = self.regs[rs1];
         let v_rs2 = self.regs[rs2];
-        let shamt = (v_rs2 & 0x3f) as u32;
+        let shamt = (v_rs2 & 0x1f) as u32;
 
         match (funct3, funct7) {
             (0x0, 0x00) => {
@@ -521,7 +522,7 @@ impl Cpu {
             }
             (0x5, 0x00) => {
                 // srlw
-                self.regs[rd] = v_rs1.wrapping_shr(shamt) as i32 as i64 as u64;
+                self.regs[rd] = (v_rs1 as u32).wrapping_shr(shamt) as i32 as i64 as u64;
             }
             (0x5, 0x20) => {
                 // sraw
@@ -639,9 +640,33 @@ impl Cpu {
     }
 
     fn execute_system(&mut self, inst: u64) -> Result<(), ()> {
+        let opcode = inst & 0x7f;
         let rd = decode_rd(inst);
         let rs1_field = decode_rs1(inst);
         let funct3 = decode_funct3(inst);
+        let csr_addr = ((inst >> 20) & 0xfff) as usize;
+
+        let old= self.load_csr(csr_addr);
+        let new = match funct3 {
+            0x1 => self.regs[rs1_field],          // csrrw
+            0x2 => old | self.regs[rs1_field],    // csrrs
+            0x3 => old & !(self.regs[rs1_field]), // csrrc
+            0x5 => rs1_field as u64,              // csrrwi
+            0x6 => old | (rs1_field as u64),      // csrrsi
+            0x7 => old & !(rs1_field as u64),     // csrrci
+            _ => {
+                println!(
+                    "not implemented yet: opcode {:#x} funct3 {:#x}",
+                    opcode, funct3
+                );
+                return Err(());
+            }
+        };
+
+        self.regs[rd] = old;
+        self.store_csr(csr_addr, new);
+
+        Ok(())
     }
 }
 
