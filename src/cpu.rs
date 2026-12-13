@@ -97,6 +97,13 @@ impl Cpu {
         }
     }
 
+    pub fn step(&mut self) -> Result<(), ()> {
+        let inst = self.fetch()?;
+        let next_pc = self.execute(inst)?;
+        self.pc = next_pc;
+        Ok(())
+    }
+
     pub fn dump_registers(&self) {
         let mut output = String::from("");
         let abi = [
@@ -117,7 +124,7 @@ impl Cpu {
                 i + 1, abi[i + 1], self.regs[i + 1],
                 i + 2, abi[i + 2], self.regs[i + 2],
                 i + 3, abi[i + 3], self.regs[i + 3],
-            ).unwrap();
+).unwrap();
         }
         writeln!(
             output,
@@ -187,8 +194,9 @@ impl Cpu {
         }
     }
 
-    pub fn execute(&mut self, inst: u64) -> Result<(), ()> {
+    pub fn execute(&mut self, inst: u64) -> Result<u64, ()> {
         let opcode = inst & 0x7f;
+        let mut next_pc = self.pc.wrapping_add(4);
 
         // I-type：inst[31:20]，sign extend
         // S-type：inst[31:25] | inst[11:7]，sign extend
@@ -217,25 +225,25 @@ impl Cpu {
         // |  R/W  | Priv  |      CSR Index       |
         // +---+---+---+---+----------------------+
 
-        let result = match opcode {
-            0x03 => self.execute_load(inst),
-            0x13 => self.execute_op_imm(inst),
-            0x1b => self.execute_op_imm_32(inst),
-            0x17 | 0x37 => self.execute_lui_auipc(inst),
-            0x23 => self.execute_store(inst),
-            0x33 => self.execute_op(inst),
-            0x3b => self.execute_op_32(inst),
-            0x63 => self.execute_branch(inst),
-            0x67 => self.execute_jalr(inst),
-            0x6f => self.execute_jal(inst),
-            0x73 => self.execute_system(inst),
+        match opcode {
+            0x03 => self.execute_load(inst)?,
+            0x13 => self.execute_op_imm(inst)?,
+            0x1b => self.execute_op_imm_32(inst)?,
+            0x17 | 0x37 => self.execute_lui_auipc(inst)?,
+            0x23 => self.execute_store(inst)?,
+            0x33 => self.execute_op(inst)?,
+            0x3b => self.execute_op_32(inst)?,
+            0x63 => next_pc = self.execute_branch(inst)?,
+            0x67 => next_pc = self.execute_jalr(inst)?,
+            0x6f => next_pc = self.execute_jal(inst)?,
+            0x73 => self.execute_system(inst)?,
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
-                Err(())
+                return Err(());
             }
-        };
+        }
         self.regs[0] = 0;
-        result
+        Ok(next_pc)
     }
 
     // Load：I-type
@@ -573,7 +581,7 @@ impl Cpu {
     }
 
     // Conditional branches: B-type
-    fn execute_branch(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_branch(&mut self, inst: u64) -> Result<u64, ()> {
         let opcode = inst & 0x3f;
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -603,14 +611,14 @@ impl Cpu {
         };
         
         if taken {
-            self.pc = self.pc.wrapping_add(imm).wrapping_sub(4);
+            Ok(self.pc.wrapping_add(imm))
+        } else {
+            Ok(self.pc.wrapping_add(4))
         }
-
-        Ok(())
     }
 
     // JAL: J-type
-    fn execute_jal(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_jal(&mut self, inst: u64) -> Result<u64, ()> {
         let rd = decode_rd(inst);
 
         let imm = (((inst & 0x80000000) as i32 as i64 >> 11) as u64)
@@ -618,25 +626,22 @@ impl Cpu {
             | ((inst >> 9) & 0x800)
             | ((inst >> 20) & 0x7fe);
 
-        self.regs[rd] = self.pc;
-        self.pc = self.pc.wrapping_add(imm).wrapping_sub(4);
+        self.regs[rd] = self.pc.wrapping_add(4);
 
-        Ok(())
+        Ok(self.pc.wrapping_add(imm))
     }
 
     // JALR: I-type
-    fn execute_jalr(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_jalr(&mut self, inst: u64) -> Result<u64, ()> {
         let rd = decode_rd(inst);
         let rs1 = decode_rs1(inst);
         let imm = decode_i(inst);
 
-        let v_rs1 = self.regs[rs1];
-        let t_pc = self.pc;
+        let target = self.regs[rs1].wrapping_add(imm);
 
-        self.pc = (v_rs1.wrapping_add(imm)) & !1;
-        self.regs[rd] = t_pc;
+        self.regs[rd] = self.pc.wrapping_add(4);
 
-        Ok(())
+        Ok(target)
     }
 
     fn execute_system(&mut self, inst: u64) -> Result<(), ()> {
