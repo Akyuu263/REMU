@@ -20,7 +20,7 @@ fn main() -> io::Result<()>{
     file.read_to_end(&mut code)?;
 
     let mut cpu = Cpu::new(code);
-    while let Ok(_) = cpu.step() {}
+    while cpu.step().is_ok() {}
     cpu.dump_registers();
     cpu.dump_csrs();
 
