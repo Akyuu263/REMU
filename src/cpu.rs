@@ -49,9 +49,17 @@ pub const SIP: usize = 0x144;
 /// Supervisor address translation and protection.
 pub const SATP: usize = 0x180;
 
+#[derive(Debug, PartialEq, Eq, PartialOrd, Clone, Copy)]
+pub enum Mode {
+    User = 0b00,
+    Supervisor = 0b01,
+    Machine = 0b11,
+}
+
 pub struct Cpu {
     pub regs: [u64; 32],
     pub pc: u64,
+    pub mode: Mode,
     pub csrs: [u64; 4096],
     pub bus: Bus,
 }
@@ -671,6 +679,28 @@ impl Cpu {
         self.regs[rd] = old;
         self.store_csr(csr_addr, new);
 
+        Ok(())
+    }
+
+    fn execute_mret(&mut self) -> Result<(), ()> {
+        let mut mstatus = self.load_csr(MSTATUS);
+
+        self.mode = match (mstatus >> 11) & 0b11 {
+            0b11 => Mode::Machine,
+            0b01 => Mode::Supervisor,
+            _ => Mode::User,
+        };
+
+        if (mstatus >> 7) & 1 == 1 {
+            mstatus |= 1 << 3;
+        } else {
+            mstatus &= !(1 << 3);
+        }
+
+        mstatus |= 1 << 7;
+        mstatus &= !(0b11 << 11);
+
+        self.store_csr(MSTATUS, mstatus);
         Ok(())
     }
 }
