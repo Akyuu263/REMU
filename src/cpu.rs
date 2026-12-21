@@ -652,12 +652,23 @@ impl Cpu {
         Ok(target)
     }
 
-    fn execute_system(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_system(&mut self, inst: u64) -> Result<u64, ()> {
         let opcode = inst & 0x7f;
         let rd = decode_rd(inst);
         let rs1_field = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
         let funct3 = decode_funct3(inst);
+        let funct7 = decode_funct7(inst);
         let csr_addr = ((inst >> 20) & 0xfff) as usize;
+        let mut pc = self.pc;
+
+        if funct3 == 0x0 {
+            match (rs2, funct7) {
+                (0x2, 0x08) => pc = self.sret()?,
+                (0x2, 0x18) => pc = self.mret()?,
+                _ => {}
+            }
+        }
 
         let old= self.load_csr(csr_addr);
         let new = match funct3 {
@@ -679,10 +690,10 @@ impl Cpu {
         self.regs[rd] = old;
         self.store_csr(csr_addr, new);
 
-        Ok(())
+        Ok(pc)
     }
 
-    fn execute_mret(&mut self) -> Result<(), ()> {
+    fn mret(&mut self) -> Result<u64, ()> {
         let mut mstatus = self.load_csr(MSTATUS);
 
         self.mode = match (mstatus >> 11) & 0b11 {
@@ -691,20 +702,48 @@ impl Cpu {
             _ => Mode::User,
         };
 
+        // MIE <- MPIE
         if (mstatus >> 7) & 1 == 1 {
             mstatus |= 1 << 3;
         } else {
             mstatus &= !(1 << 3);
         }
 
+        // MPIE <- 1 (default value)
         mstatus |= 1 << 7;
+        // MPP <- 0
         mstatus &= !(0b11 << 11);
 
         self.store_csr(MSTATUS, mstatus);
-        Ok(())
+        let pc = self.load_csr(MEPC);
+        Ok(pc)
+    }
+
+    fn sret(&mut self) -> Result<u64, ()> {
+        let mut sstatus = self.load_csr(SSTATUS);
+
+        self.mode = match (sstatus >> 8) & 1 {
+            1 => Mode::Supervisor,
+            _ => Mode::User,
+        };
+
+        // SIE <- SPIE
+        if (sstatus >> 5) & 1 == 1 {
+            sstatus |= 1 << 1;
+        } else {
+            sstatus &= !(1 << 1);
+        }
+
+        // SPIE <- 1 (default value)
+        sstatus |= 1 << 5;
+        // MPP <- 0
+        sstatus &= !(1 << 8);
+
+        self.store_csr(MSTATUS, sstatus);
+        let pc = self.load_csr(SEPC);
+        Ok(pc)
     }
 }
-
 
 #[cfg(test)]
 mod tests;
