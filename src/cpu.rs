@@ -239,12 +239,13 @@ impl Cpu {
             0x1b => self.execute_op_imm_32(inst)?,
             0x17 | 0x37 => self.execute_lui_auipc(inst)?,
             0x23 => self.execute_store(inst)?,
+            0x2f => self.execute_atomic(inst)?,
             0x33 => self.execute_op(inst)?,
             0x3b => self.execute_op_32(inst)?,
             0x63 => next_pc = self.execute_branch(inst)?,
             0x67 => next_pc = self.execute_jalr(inst)?,
             0x6f => next_pc = self.execute_jal(inst)?,
-            0x73 => self.execute_system(inst)?,
+            0x73 => next_pc = self.execute_system(inst)?,
             _ => {
                 dbg!(format!("not implemented yet: opcode {:#x}", opcode));
                 return Err(());
@@ -445,6 +446,92 @@ impl Cpu {
         Ok(())
     }
 
+    // Store: S-type
+    fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+
+        let imm = (((inst & 0xfe000000) as i32 as i64 >> 20) as u64) 
+            | ((inst >> 7) & 0x1f);
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+        let addr = v_rs1.wrapping_add(imm);
+
+        match funct3 {
+            0x0 => {
+                // sb
+                self.store(addr, 8, v_rs2)?;
+            }
+            0x1 => {
+                // sh
+                self.store(addr, 16, v_rs2)?;
+            }
+            0x2 => {
+                // sw
+                self.store(addr, 32, v_rs2)?;
+            }
+            0x3 => {
+                // sd
+                self.store(addr, 64, v_rs2)?;
+            }
+            _ => {}
+        }
+
+        Ok(())
+    }
+
+    // RV64A: "A" standard extension for atomic instructions
+    fn execute_atomic(&mut self, inst: u64) -> Result<(), ()> {
+        let opcode = inst & 0x7f;
+        let rd = decode_rd(inst);
+        let funct3 = decode_funct3(inst);
+        let rs1 = decode_rs1(inst);
+        let rs2 = decode_rs2(inst);
+        let funct7 = decode_funct7(inst);
+        let funct5 = (funct7 & 0b1111100) >> 2;
+        let _aq = (funct7 & 0b0000010) >> 1;
+        let _rl = funct7 & 0b0000001;
+
+        let v_rs1 = self.regs[rs1];
+        let v_rs2 = self.regs[rs2];
+        match (funct3, funct5) {
+            (0x2, 0x00) => {
+                // amoadd.w
+                let t = self.load(v_rs1, 32)?;
+                self.store(v_rs1, 32, t.wrapping_add(v_rs2))?;
+                self.regs[rd] = t;
+            }
+            (0x3, 0x00) => {
+                // amoadd.d
+                let t = self.load(v_rs1, 64)?;
+                self.store(v_rs1, 64, t.wrapping_add(v_rs2))?;
+                self.regs[rd] = t;
+            }
+            (0x2, 0x01) => {
+                // amoswap.w
+                let t = self.load(v_rs1, 32)?;
+                self.store(v_rs1, 32, v_rs2)?;
+                self.regs[rd] = t;
+            }
+            (0x3, 0x01) => {
+                // amoswap.d
+                let t = self.load(v_rs1, 64)?;
+                self.store(v_rs1, 64, v_rs2)?;
+                self.regs[rd] = t;
+            }
+            _ => {
+                println!(
+                    "not implemented yet: opcode {:#x} funct3 {:#x} funct7 {:#x}",
+                    opcode, funct3, funct7
+                );
+                return Err(());
+            }
+        }
+
+        Ok(())
+    }
+
     // Register-to-Registor： R-type
     fn execute_op(&mut self, inst: u64) -> Result<(), ()> { 
         let rd = decode_rd(inst);
@@ -553,41 +640,6 @@ impl Cpu {
         Ok(())
     }
 
-    // Store: S-type
-    fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
-        let funct3 = decode_funct3(inst);
-        let rs1 = decode_rs1(inst);
-        let rs2 = decode_rs2(inst);
-
-        let imm = (((inst & 0xfe000000) as i32 as i64 >> 20) as u64) 
-            | ((inst >> 7) & 0x1f);
-        let v_rs1 = self.regs[rs1];
-        let v_rs2 = self.regs[rs2];
-        let addr = v_rs1.wrapping_add(imm);
-
-        match funct3 {
-            0x0 => {
-                // sb
-                self.store(addr, 8, v_rs2)?;
-            }
-            0x1 => {
-                // sh
-                self.store(addr, 16, v_rs2)?;
-            }
-            0x2 => {
-                // sw
-                self.store(addr, 32, v_rs2)?;
-            }
-            0x3 => {
-                // sd
-                self.store(addr, 64, v_rs2)?;
-            }
-            _ => {}
-        }
-
-        Ok(())
-    }
-
     // Conditional branches: B-type
     fn execute_branch(&mut self, inst: u64) -> Result<u64, ()> {
         let opcode = inst & 0x3f;
@@ -664,9 +716,15 @@ impl Cpu {
 
         if funct3 == 0x0 {
             match (rs2, funct7) {
-                (0x2, 0x08) => pc = self.sret()?,
-                (0x2, 0x18) => pc = self.mret()?,
-                _ => {}
+                (0x2, 0x08) => pc = self.sret()?, // sret
+                (0x2, 0x18) => pc = self.mret()?, // mret
+                (_, 0x9) => {} // sfence.vma
+                _ => {
+                     println!(
+                        "not implemented yet: opcode {:#x} funct3 {:#x} funct7 {:#x}",
+                        opcode, funct3, funct7
+                     );
+                }
             }
         }
 
