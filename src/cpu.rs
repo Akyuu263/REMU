@@ -100,6 +100,7 @@ impl Cpu {
         Self {
             regs,
             pc: DRAM_BASE,
+            mode: Mode::Machine,
             csrs: [0; 4096],
             bus: Bus::new(binary),
         }
@@ -751,6 +752,7 @@ impl Cpu {
         Ok(pc)
     }
 
+    // mret
     fn mret(&mut self) -> Result<u64, ()> {
         let mut mstatus = self.load_csr(MSTATUS);
 
@@ -777,6 +779,7 @@ impl Cpu {
         Ok(pc)
     }
 
+    // sret
     fn sret(&mut self) -> Result<u64, ()> {
         let mut sstatus = self.load_csr(SSTATUS);
 

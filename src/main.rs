@@ -1,6 +1,7 @@
 mod cpu;
 mod dram;
 mod bus;
+mod trap;
 
 use std::env;
 use std::fs::File;
