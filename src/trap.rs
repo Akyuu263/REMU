@@ -4,27 +4,32 @@ use crate::cpu::*;
 
 #[derive(Debug)]
 pub enum Exception {
-    InstructionAddressMisaligned,
-    InstructionAccessFault,
-    IllegalInstruction,
+    InstructionAddressMisaligned(u64),
+    InstructionAccessFault(u64),
+    IllegalInstruction(u64),
     Breakpoint,
-    LoadAddressMisaligned,
-    LoadAccessFault,
-    StoreAMOAddressMisaligned,
-    StoreAMOAccessFault,
+
+    LoadAddressMisaligned(u64),
+    LoadAccessFault(u64),
+
+    StoreAMOAddressMisaligned(u64),
+    StoreAMOAccessFault(u64),
+
     EnvironmentCallFromUMode,
     EnvironmentCallFromSMode,
     EnvironmentCallFromMMode,
-    InstructionPageFault,
-    LoadPageFault,
-    StoreAMOPageFault,
+
+    InstructionPageFault(u64),
+    LoadPageFault(u64),
+    StoreAMOPageFault(u64),
 }
 
 pub trait Trap {
     fn exception_code(&self) -> u64;
+    fn trap_value(&self) -> u64;
 
     fn take_trap(&self, cpu: &mut Cpu) {
-        let exception_pc = cpu.pc.wrapping_sub(4);
+        let exception_pc = cpu.pc;
         let previous_mode = cpu.mode;
 
         let cause = self.exception_code();
@@ -106,13 +111,13 @@ impl Trap for Exception {
 
 impl Exception {
     pub fn is_fatal(&self) -> bool {
-        match self {
+        matches!(
+            self,
             Exception::InstructionAddressMisaligned
             | Exception::InstructionAccessFault
             | Exception::LoadAccessFault
             | Exception::StoreAMOAddressMisaligned
-            | Exception::StoreAMOAccessFault => true,
-            _ => false,
-        }
+            | Exception::StoreAMOAccessFault
+        )
     }
 }

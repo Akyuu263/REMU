@@ -19,6 +19,7 @@ static const struct MemmapEntry {
 };
 */
 use crate::dram::*;
+use crate::trap::Exception;
 
 pub const DRAM_BASE: u64 = 0x80000000;
 
@@ -33,20 +34,22 @@ impl Bus {
         }
     }
 
-    fn dram_offset(addr: u64, size: u64) -> Result<u64, ()> {
-        let offset = addr.checked_sub(DRAM_BASE).ok_or(())?;
-        let end = offset.checked_add(size / 8).ok_or(())?;
+    fn dram_offset(addr: u64, size: u64) -> Option<u64> {
+        let offset = addr.checked_sub(DRAM_BASE)?;
+        let end = offset.checked_add(size / 8)?;
         if end > DRAM_SIZE {
-            return Err(());
+            return None;
         }
-        Ok(offset)
+        Some(offset)
     }
 
-    pub fn load(&self, addr: u64, size: u64) -> Result<u64, ()> {
-        self.dram.load(Self::dram_offset(addr, size)?, size)
+    pub fn load(&self, addr: u64, size: u64) -> Result<u64, Exception> {
+        let offset = Self::dram_offset(addr, size).ok_or(Exception::LoadAccessFault(addr))?;
+        self.dram.load(offset, size)
     }
 
-    pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), ()> {
-        self.dram.store(Self::dram_offset(addr, size)?, size, value)
+    pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), Exception> {
+        let offset = Self::dram_offset(addr, size).ok_or(Exception::StoreAMOAccessFault(addr))?;
+        self.dram.store(offset, size, value)
     }
 }

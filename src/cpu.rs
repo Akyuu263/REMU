@@ -2,6 +2,7 @@ use std::fmt::Write;
 
 use crate::bus::*;
 use crate::dram::*;
+use crate::trap::*;
 
 // Machine-level CSRs.
 /// Machine thread ID.
@@ -188,18 +189,21 @@ impl Cpu {
         }
     }
 
-    pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, ()> {
+    pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, Exception> {
         self.bus.load(addr, size)
     }
 
-    pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), ()> {
+    pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), Exception> {
         self.bus.store(addr, size, value)
     }
 
     pub fn fetch(&self) -> Result<u64, ()> {
         match self.bus.load(self.pc, 32) {
             Ok(inst) => Ok(inst),
-            Err(_e) => Err(()),
+            Err(e) => {
+                e.take_trap(&mut self);
+
+            }
         }
     }
 
