@@ -9,6 +9,7 @@ use std::io;
 use std::io::Read;
 
 use crate::cpu::*;
+use crate::trap::Trap;
 
 fn main() -> io::Result<()>{
     let args: Vec<String> = env::args().collect();
@@ -21,7 +22,20 @@ fn main() -> io::Result<()>{
     file.read_to_end(&mut code)?;
 
     let mut cpu = Cpu::new(code);
-    while cpu.step().is_ok() {}
+    loop {
+        match cpu.step() {
+            Ok(()) => {}
+
+            Err(e) => {
+                println!("Exception: {:?}, pc: {:#x}", e, cpu.pc);
+
+                e.take_trap(&mut cpu);
+                if cpu.pc == 0 {
+                    break;
+                }
+            }
+        }
+    }
     cpu.dump_registers();
     cpu.dump_csrs();
 

@@ -107,7 +107,7 @@ impl Cpu {
         }
     }
 
-    pub fn step(&mut self) -> Result<(), ()> {
+    pub fn step(&mut self) -> Result<(), Exception> {
         let inst = self.fetch()?;
         let next_pc = self.execute(inst)?;
         self.pc = next_pc;
@@ -134,7 +134,7 @@ impl Cpu {
                 i + 1, abi[i + 1], self.regs[i + 1],
                 i + 2, abi[i + 2], self.regs[i + 2],
                 i + 3, abi[i + 3], self.regs[i + 3],
-).unwrap();
+            ).unwrap();
         }
         writeln!(
             output,
@@ -190,24 +190,29 @@ impl Cpu {
     }
 
     pub fn load(&mut self, addr: u64, size: u64) -> Result<u64, Exception> {
+        if matches!(size, 16 | 32 | 64) && (size / 8) != 0 {
+            return Err(Exception::StoreAMOAddressMisaligned(addr))
+        }
         self.bus.load(addr, size)
     }
 
     pub fn store(&mut self, addr: u64, size: u64, value: u64) -> Result<(), Exception> {
+        if matches!(size, 16 | 32 | 64) && (size / 8) != 0 {
+            return Err(Exception::StoreAMOAddressMisaligned(addr))
+        }
         self.bus.store(addr, size, value)
     }
 
-    pub fn fetch(&self) -> Result<u64, ()> {
-        match self.bus.load(self.pc, 32) {
-            Ok(inst) => Ok(inst),
-            Err(e) => {
-                e.take_trap(&mut self);
-
-            }
+    pub fn fetch(&self) -> Result<u64, Exception> {
+        if self.pc & 3 != 0 {
+            return Err(Exception::InstructionAddressMisaligned(self.pc));
         }
+        self.bus
+            .load(self.pc, 32)
+            .map_err(|_| Exception::InstructionAccessFault(self.pc))
     }
 
-    pub fn execute(&mut self, inst: u64) -> Result<u64, ()> {
+    pub fn execute(&mut self, inst: u64) -> Result<u64, Exception> {
         let opcode = inst & 0x7f;
         let mut next_pc = self.pc.wrapping_add(4);
 
@@ -251,18 +256,14 @@ impl Cpu {
             0x67 => next_pc = self.execute_jalr(inst)?,
             0x6f => next_pc = self.execute_jal(inst)?,
             0x73 => next_pc = self.execute_system(inst)?,
-            _ => {
-                dbg!(format!("not implemented yet: opcode {:#x}", opcode));
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
         self.regs[0] = 0;
         Ok(next_pc)
     }
 
     // Load：I-type
-    fn execute_load(&mut self, inst: u64) -> Result<(), ()> { 
-        let opcode = inst & 0x7f;
+    fn execute_load(&mut self, inst: u64) -> Result<(), Exception> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -306,20 +307,14 @@ impl Cpu {
                 let val = self.load(addr, 32)?;
                 self.regs[rd] = val;
             }
-            _ => {
-                println!(
-                    "not implemented yet: opcode {:#x} funct3 {:#x}",
-                    opcode, funct3
-                );
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // Immediate(short): I-type
-    fn execute_op_imm(&mut self, inst: u64) -> Result<(), ()> { 
+    fn execute_op_imm(&mut self, inst: u64) -> Result<(), Exception> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -371,22 +366,21 @@ impl Cpu {
                 // andi
                 self.regs[rd] = v_rs1 & imm;
             }
-            _ => {}
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // 32w
-    fn execute_op_imm_32(&mut self, inst: u64) -> Result<(), ()> { 
-        let opcode = inst & 0x7f;
+    fn execute_op_imm_32(&mut self, inst: u64) -> Result<(), Exception> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
         let funct7 = decode_funct7(inst);
 
         let imm = decode_i(inst);
-        let shamt = (imm & 0x3f) as u32;
+        let shamt = (imm & 0x1f) as u32;
         let v_rs1 = self.regs[rs1];
 
         match funct3 {
@@ -408,29 +402,17 @@ impl Cpu {
                     0x20 => {
                         self.regs[rd] = (v_rs1 as i32).wrapping_shr(shamt) as i64 as u64;
                     }
-                    _ => {
-                        println!(
-                            "not implemented yet: opcode {:#x} funct7 {:#x}",
-                            opcode, funct7
-                        );
-                        return Err(());
-                    }
+                    _ => return Err(Exception::IllegalInstruction(inst)),
                 }
             }
-            _ => {
-                println!(
-                    "not implemented yet: opcode {:#x} funct7 {:#x}",
-                    opcode, funct3
-                );
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // AUIPC, LUI: U-type
-    fn execute_lui_auipc(&mut self, inst: u64) -> Result<(), ()> { 
+    fn execute_lui_auipc(&mut self, inst: u64) -> Result<(), Exception> { 
         let opcode = inst & 0x7f;
         let rd = decode_rd(inst);
 
@@ -445,14 +427,14 @@ impl Cpu {
                 // lui
                 self.regs[rd] = imm;
             }
-            _ => {}
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // Store: S-type
-    fn execute_store(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_store(&mut self, inst: u64) -> Result<(), Exception> {
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
         let rs2 = decode_rs2(inst);
@@ -480,15 +462,15 @@ impl Cpu {
                 // sd
                 self.store(addr, 64, v_rs2)?;
             }
-            _ => {}
+            _ => return Err(Exception::IllegalInstruction(inst)),
+
         }
 
         Ok(())
     }
 
     // RV64A: "A" standard extension for atomic instructions
-    fn execute_atomic(&mut self, inst: u64) -> Result<(), ()> {
-        let opcode = inst & 0x7f;
+    fn execute_atomic(&mut self, inst: u64) -> Result<(), Exception> {
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -525,20 +507,14 @@ impl Cpu {
                 self.store(v_rs1, 64, v_rs2)?;
                 self.regs[rd] = t;
             }
-            _ => {
-                println!(
-                    "not implemented yet: opcode {:#x} funct3 {:#x} funct7 {:#x}",
-                    opcode, funct3, funct7
-                );
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // Register-to-Registor： R-type
-    fn execute_op(&mut self, inst: u64) -> Result<(), ()> { 
+    fn execute_op(&mut self, inst: u64) -> Result<(), Exception> { 
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -594,17 +570,14 @@ impl Cpu {
                 // and
                 self.regs[rd] = v_rs1 & v_rs2;
             }
-            _ => {
-                println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // 32w
-    fn execute_op_32(&mut self, inst: u64) -> Result<(), ()> {
+    fn execute_op_32(&mut self, inst: u64) -> Result<(), Exception> {
         let rd = decode_rd(inst);
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
@@ -636,18 +609,14 @@ impl Cpu {
                 // sraw
                 self.regs[rd] = (v_rs1 as i32).wrapping_shr(shamt) as u64;
             }
-            _ => {
-                println!("unimplemented: opcode 0x33 funct3={:#x} funct7={:#x}", funct3, funct7);
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         }
 
         Ok(())
     }
 
     // Conditional branches: B-type
-    fn execute_branch(&mut self, inst: u64) -> Result<u64, ()> {
-        let opcode = inst & 0x3f;
+    fn execute_branch(&mut self, inst: u64) -> Result<u64, Exception> {
         let funct3 = decode_funct3(inst);
         let rs1 = decode_rs1(inst);
         let rs2 = decode_rs2(inst);
@@ -666,13 +635,7 @@ impl Cpu {
             0x5 => (v_rs1 as i64) >= (v_rs2 as i64), // bge
             0x6 => v_rs1 < v_rs2, // bltu
             0x7 => v_rs1 >= v_rs2, // bgeu
-            _ => {
-                println!(
-                    "not implemented yet: opcode {:#x} funct3 {:#x}",
-                    opcode, funct3
-                );
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         };
         
         if taken {
@@ -683,7 +646,7 @@ impl Cpu {
     }
 
     // JAL: J-type
-    fn execute_jal(&mut self, inst: u64) -> Result<u64, ()> {
+    fn execute_jal(&mut self, inst: u64) -> Result<u64, Exception> {
         let rd = decode_rd(inst);
 
         let imm = (((inst & 0x80000000) as i32 as i64 >> 11) as u64)
@@ -697,7 +660,7 @@ impl Cpu {
     }
 
     // JALR: I-type
-    fn execute_jalr(&mut self, inst: u64) -> Result<u64, ()> {
+    fn execute_jalr(&mut self, inst: u64) -> Result<u64, Exception> {
         let rd = decode_rd(inst);
         let rs1 = decode_rs1(inst);
         let imm = decode_i(inst);
@@ -709,31 +672,24 @@ impl Cpu {
         Ok(target)
     }
 
-    fn execute_system(&mut self, inst: u64) -> Result<u64, ()> {
-        let opcode = inst & 0x7f;
+    fn execute_system(&mut self, inst: u64) -> Result<u64, Exception> {
         let rd = decode_rd(inst);
         let rs1_field = decode_rs1(inst);
         let rs2 = decode_rs2(inst);
         let funct3 = decode_funct3(inst);
         let funct7 = decode_funct7(inst);
         let csr_addr = ((inst >> 20) & 0xfff) as usize;
-        let mut pc = self.pc;
 
         if funct3 == 0x0 {
-            match (rs2, funct7) {
-                (0x2, 0x08) => pc = self.sret()?, // sret
-                (0x2, 0x18) => pc = self.mret()?, // mret
-                (_, 0x9) => {} // sfence.vma
-                _ => {
-                     println!(
-                        "not implemented yet: opcode {:#x} funct3 {:#x} funct7 {:#x}",
-                        opcode, funct3, funct7
-                     );
-                }
+            return match (rs2, funct7) {
+                (0x2, 0x08) => self.sret(), // sret
+                (0x2, 0x18) => self.mret(), // mret
+                // (_, 0x9) => {} /// sfence.vma
+                _ => Err(Exception::IllegalInstruction(inst)),
             }
         }
 
-        let old= self.load_csr(csr_addr);
+        let old = self.load_csr(csr_addr);
         let new = match funct3 {
             0x1 => self.regs[rs1_field],          // csrrw
             0x2 => old | self.regs[rs1_field],    // csrrs
@@ -741,23 +697,17 @@ impl Cpu {
             0x5 => rs1_field as u64,              // csrrwi
             0x6 => old | (rs1_field as u64),      // csrrsi
             0x7 => old & !(rs1_field as u64),     // csrrci
-            _ => {
-                println!(
-                    "not implemented yet: opcode {:#x} funct3 {:#x}",
-                    opcode, funct3
-                );
-                return Err(());
-            }
+            _ => return Err(Exception::IllegalInstruction(inst)),
         };
 
         self.regs[rd] = old;
         self.store_csr(csr_addr, new);
 
-        Ok(pc)
+        Ok(self.pc.wrapping_add(4))
     }
 
     // mret
-    fn mret(&mut self) -> Result<u64, ()> {
+    fn mret(&mut self) -> Result<u64, Exception> {
         let mut mstatus = self.load_csr(MSTATUS);
 
         self.mode = match (mstatus >> 11) & 0b11 {
@@ -784,7 +734,7 @@ impl Cpu {
     }
 
     // sret
-    fn sret(&mut self) -> Result<u64, ()> {
+    fn sret(&mut self) -> Result<u64, Exception> {
         let mut sstatus = self.load_csr(SSTATUS);
 
         self.mode = match (sstatus >> 8) & 1 {
